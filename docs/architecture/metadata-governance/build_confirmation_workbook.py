@@ -235,6 +235,27 @@ def dict_accept_formula(row):
     return '=IF(B%d="","",IF(AND(J%d="同意",K%d="同意"),"是","否"))' % (row, row, row)
 
 
+def _row_span_pairs(count):
+    """按出现次数展开数据区起止行，供统计公式逐段引用。"""
+    return tuple(item for _ in range(count) for item in (FIRST_DATA_ROW, LAST_DATA_ROW))
+
+
+def rebind_rejection_formula():
+    """改绑被修订或驳回时，字段确认和字典汇总都计入扩大范围门槛。"""
+    field = (
+        'SUMPRODUCT((字段确认!F%d:F%d<>"")*(ISNUMBER(SEARCH("改绑",字段确认!R%d:R%d&"")))*'
+        '(((字段确认!AD%d:AD%d="修订")+(字段确认!AD%d:AD%d="驳回")+'
+        '(字段确认!AI%d:AI%d="修订")+(字段确认!AI%d:AI%d="驳回")+'
+        '(TRIM(字段确认!AG%d:AG%d)<>"")+(TRIM(字段确认!AL%d:AL%d)<>""))>0))'
+    ) % _row_span_pairs(8)
+    summary = (
+        'SUMPRODUCT((字典汇总!B%d:B%d<>"")*(ISNUMBER(SEARCH("改绑",字典汇总!D%d:D%d&"")))*'
+        '(((字典汇总!J%d:J%d="修订")+(字典汇总!J%d:J%d="驳回")+'
+        '(字典汇总!K%d:K%d="修订")+(字典汇总!K%d:K%d="驳回"))>0))'
+    ) % _row_span_pairs(6)
+    return "=%s+%s" % (field, summary)
+
+
 FIELD_COLUMNS = [
     ("批次号", "身份", 18, None, "同一批冻结的元数据、脚本、血缘和字典使用同一个批次号。"),
     ("分派桶", "身份", 14, "分派桶", "A 可以按表批量同意。B 必须逐条看依据摘录。"),
@@ -457,7 +478,7 @@ def build_instruction(wb):
         ("示例", "section"),
         ("字典示例、字段示例、表级示例、无法判断示例里的对象都是虚构的，用来看一行怎么读。不要把示例复制到正式表。字段示例的第二行演示开发同意、业务不涉及之后，原样采纳如何变成“是”。", "text"),
         ("怎么算 90%", "section"),
-        ("在“批次统计”查看。分母是证据充分的字段，等于一致未入表的字段加上字段确认的行。分子是一致未入表的字段，加上确认后“是否原样采纳”为“是”的行。无法判断不进入分母。字典改绑被修订或驳回的条数单独看，不并进这个比例。", "text"),
+        ("在“批次统计”查看。分母是证据充分的字段，等于一致未入表的字段加上字段确认的行。分子是一致未入表的字段，加上确认后“是否原样采纳”为“是”的行。无法判断不进入分母。字典改绑被修订或驳回的条数单独看，字段确认和字典汇总都计入，不并进采纳率。", "text"),
     ]
     row = 1
     for text, kind in lines:
@@ -531,12 +552,7 @@ def build_stats(wb):
         (20, "formula", "允许批量确认行数", '=COUNTIF(字段确认!C%d:C%d,"是")' % (FIRST_DATA_ROW, LAST_DATA_ROW), "仍需按业务域抽查。"),
         (21, "formula", "分派为A但公式不允许批量", '=COUNTIFS(字段确认!B%d:B%d,"A批量确认",字段确认!C%d:C%d,"否")' % (FIRST_DATA_ROW, LAST_DATA_ROW, FIRST_DATA_ROW, LAST_DATA_ROW), "大于 0 时，先修正生成程序的分派，再送给确认人。"),
         (22, "formula", "字典改绑行数", '=COUNTIF(字段确认!R%d:R%d,"*改绑*")' % (FIRST_DATA_ROW, LAST_DATA_ROW), "每一行都要逐条看。"),
-        (23, "formula", "字典改绑被修订或驳回", '=SUMPRODUCT((字段确认!F%d:F%d<>"")*(ISNUMBER(SEARCH("改绑",字段确认!R%d:R%d&"")))*(((字段确认!AD%d:AD%d="修订")+(字段确认!AD%d:AD%d="驳回")+(字段确认!AI%d:AI%d="修订")+(字段确认!AI%d:AI%d="驳回")+(TRIM(字段确认!AG%d:AG%d)<>"")+(TRIM(字段确认!AL%d:AL%d)<>""))>0))' % (
-            FIRST_DATA_ROW, LAST_DATA_ROW, FIRST_DATA_ROW, LAST_DATA_ROW,
-            FIRST_DATA_ROW, LAST_DATA_ROW, FIRST_DATA_ROW, LAST_DATA_ROW,
-            FIRST_DATA_ROW, LAST_DATA_ROW, FIRST_DATA_ROW, LAST_DATA_ROW,
-            FIRST_DATA_ROW, LAST_DATA_ROW, FIRST_DATA_ROW, LAST_DATA_ROW,
-        ), "大于 0 时，本域先不扩大范围。"),
+        (23, "formula", "字典改绑被修订或驳回", rebind_rejection_formula(), "字段确认与字典汇总分别计数。只在字典汇总驳回或修订时也会大于 0。大于 0 时，本域先不扩大范围。"),
     ]
     for row, kind, label, *rest in rows:
         ws.row_dimensions[row].height = 32 if kind == "formula" else 22
@@ -569,7 +585,7 @@ def build_stats(wb):
             value.fill = fill("E8F5E9")
             if label in ("原样采纳率", "覆盖缺口"):
                 value.number_format = "0.0%"
-    ws.row_dimensions[23].height = 48
+    ws.row_dimensions[23].height = 64
     ws.freeze_panes = "B5"
     ws.page_setup.orientation = "portrait"
 
@@ -859,6 +875,11 @@ def verify_examples():
         raise SystemExit("字典原样采纳括号不平衡")
     if "COUNTIF(字段确认!F5:F1004" not in book["批次统计"]["C10"].value:
         raise SystemExit("批次统计没有按预留行统计字段确认")
+    gate = book["批次统计"]["C23"].value or ""
+    if gate.count("(") != gate.count(")"):
+        raise SystemExit("字典改绑门槛括号不平衡: %s" % gate)
+    if "字典汇总!D5:D1004" not in gate or "字段确认!R5:R1004" not in gate:
+        raise SystemExit("字典改绑门槛没有同时统计字典汇总和字段确认: %s" % gate)
     print("示例自检通过", expected)
 
 
