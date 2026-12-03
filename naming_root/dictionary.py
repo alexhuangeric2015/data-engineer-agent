@@ -5,8 +5,6 @@ from dataclasses import dataclass
 
 from naming_root.errors import NamingError
 
-# Excel 单元格里并列中文名的分隔符。
-ALIAS_SEPARATORS = ("，", ",", "、")
 # 表名、字段名里只起间隔作用的符号，不进入注释，也不单独参与匹配。
 NAME_SEPARATORS = set(" \t\r\n_-　、，,/")
 
@@ -43,7 +41,7 @@ class _Piece:
 
 
 def split_aliases(name_cn: str) -> list[str]:
-    """把「参加，加入，连接」拆成多个中文键，并去掉两侧空白。"""
+    """按中文逗号、英文逗号和顿号拆开多个中文键，并去掉两侧空白。"""
     parts = re.split(r"[，,、]", name_cn)
     return [part.strip() for part in parts if part.strip()]
 
@@ -68,9 +66,22 @@ def build_root_map(records: list[RootRecord]) -> dict[str, _Entry]:
     return entries
 
 
-def generate_names(table_name: str, field_names: list[str], records: list[RootRecord]) -> dict:
-    """生成表名、表注释，以及每个字段的字段名和字段注释。"""
+def translate_batch(items: list[dict], records: list[RootRecord]) -> list[dict]:
+    """一次建成词根 Map，按输入顺序翻译多张表及其字段。"""
+    if not items:
+        raise NamingError("没有需要翻译的表")
     root_map = build_root_map(records)
+    return [_translate_item(item, index, root_map) for index, item in enumerate(items, start=1)]
+
+
+def generate_names(table_name: str, field_names: list[str], records: list[RootRecord]) -> dict:
+    """翻译一张表。批量翻译时直接使用 translate_batch，避免重复建 Map。"""
+    return translate_batch([{"表名": table_name, "字段": list(field_names)}], records)[0]
+
+
+def _translate_item(item: dict, index: int, root_map: dict[str, _Entry]) -> dict:
+    """翻译批量文件中的一张表。"""
+    table_name, field_names = _parse_item(item, index)
     table = _render(table_name, root_map, table=True)
     return {
         "表名": table["名称"],
@@ -78,6 +89,19 @@ def generate_names(table_name: str, field_names: list[str], records: list[RootRe
         "表": table,
         "字段": [_render(field_name, root_map, table=False) for field_name in field_names],
     }
+
+
+def _parse_item(item: dict, index: int) -> tuple[str, list[str]]:
+    """读取一条批量输入。表名和字段都保留调用方给出的原文。"""
+    if not isinstance(item, dict):
+        raise NamingError(f"第{index}条不是对象")
+    table_name = item.get("表名")
+    field_names = item.get("字段")
+    if not isinstance(table_name, str) or not isinstance(field_names, list):
+        raise NamingError(f"第{index}条需要包含表名和字段列表")
+    if not all(isinstance(field_name, str) for field_name in field_names):
+        raise NamingError(f"第{index}条的字段必须是字符串")
+    return table_name, field_names
 
 
 def _render(source: str, root_map: dict[str, _Entry], *, table: bool) -> dict:

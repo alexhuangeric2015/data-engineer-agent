@@ -1,61 +1,20 @@
-"""词根表的建表、导入和读取。"""
+"""从词根表读取全部词根。写入由使用方自行完成。"""
 
 import re
-from pathlib import Path
 
 from naming_root import config
 from naming_root.dictionary import RootRecord
 from naming_root.errors import NamingError
 
-_SCHEMA = Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_]+")
-
-
-def init_table() -> None:
-    """按配置创建库和词根表。库已存在时只补表。"""
-    _require_config()
-    pymysql = _load_driver()
-    server = pymysql.connect(
-        host=config.HOST, port=config.PORT, user=config.USER, password=config.PASSWORD, charset="utf8mb4"
-    )
-    try:
-        with server.cursor() as cursor:
-            cursor.execute(
-                f"CREATE DATABASE IF NOT EXISTS `{config.DATABASE}` "
-                "CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"
-            )
-        server.commit()
-    finally:
-        server.close()
-    with _connect() as connection:
-        with connection.cursor() as cursor:
-            cursor.execute(_SCHEMA)
-        connection.commit()
-
-
-def save_roots(records: list[RootRecord]) -> int:
-    """按中文原文新增或覆盖词根，返回写入行数。"""
-    if not records:
-        raise NamingError("没有可写入的词根")
-    sql = """
-        INSERT INTO naming_root (name_cn, name_en, root_en)
-        VALUES (%s, %s, %s) AS new_row
-        ON DUPLICATE KEY UPDATE name_en = new_row.name_en, root_en = new_row.root_en
-    """
-    rows = [(record.name_cn, record.name_en, record.root_en) for record in records]
-    with _connect() as connection:
-        with connection.cursor() as cursor:
-            cursor.executemany(sql, rows)
-        connection.commit()
-    return len(records)
+_LOAD_ROOTS = "SELECT name_cn, name_en, root_en FROM naming_root ORDER BY id"
 
 
 def load_roots() -> list[RootRecord]:
-    """读出全部词根，供生成时装入内存。"""
-    sql = "SELECT name_cn, name_en, root_en FROM naming_root ORDER BY id"
+    """一次查出全部词根，供内存 Map 使用。"""
     with _connect() as connection:
         with connection.cursor() as cursor:
-            cursor.execute(sql)
+            cursor.execute(_LOAD_ROOTS)
             rows = cursor.fetchall()
     return [RootRecord(name_cn=row[0], name_en=row[1], root_en=row[2]) for row in rows]
 

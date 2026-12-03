@@ -1,4 +1,4 @@
--- 标准词根。一行对应 Excel 的一行，中文名保留原始单元格。
+-- 程序只查询这张表。数据由使用方自行写入，中文名保留原始单元格。
 CREATE TABLE IF NOT EXISTS naming_root (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键',
   name_cn VARCHAR(512) COLLATE utf8mb4_bin NOT NULL COMMENT '名词中文名原文，同义词可写在同一单元格',

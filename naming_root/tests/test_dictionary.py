@@ -2,7 +2,7 @@
 
 import pytest
 
-from naming_root.dictionary import RootRecord, generate_names, split_aliases
+from naming_root.dictionary import RootRecord, generate_names, split_aliases, translate_batch
 from naming_root.errors import NamingError
 
 
@@ -151,6 +151,34 @@ def test_field_keeps_unlisted_table_character():
         [_record("客户", "CUST"), _record("标识", "ID")],
     )
     assert result["字段"][0]["名称"] == "id_表"
+
+
+def test_batch_uses_one_root_set_for_many_tables():
+    """多张表共用一次词根匹配，输出顺序与输入一致。"""
+    records = [
+        _record("上级网点", "SUP_BRCH"),
+        _record("机构", "ORG"),
+        _record("标识", "ID"),
+        _record("客户", "CUST"),
+        _record("编号", "NO"),
+    ]
+    results = translate_batch(
+        [
+            {"表名": "机构表", "字段": ["上级机构标识"]},
+            {"表名": "客户", "字段": ["客户编号"]},
+        ],
+        records,
+    )
+    assert results[0]["表名"] == "org"
+    assert results[0]["字段"][0]["名称"] == "上级_org_id"
+    assert results[1]["表名"] == "cust"
+    assert results[1]["字段"][0]["名称"] == "cust_no"
+
+
+def test_batch_item_must_contain_table_and_fields():
+    """缺少表名或字段列表时指出是第几条。"""
+    with pytest.raises(NamingError, match="第2条"):
+        translate_batch([{"表名": "客户", "字段": []}, {"字段": ["客户编号"]}], [_record("客户", "CUST")])
 
 
 def test_blank_name_is_rejected():

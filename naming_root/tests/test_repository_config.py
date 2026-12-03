@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from naming_root.errors import NamingError
-from naming_root.repository import init_table
+from naming_root.repository import load_roots
 
 
 def test_blank_connection_stops_before_driver(monkeypatch):
@@ -12,7 +12,7 @@ def test_blank_connection_stops_before_driver(monkeypatch):
     monkeypatch.setattr("naming_root.repository.config.USER", "")
     monkeypatch.setattr("naming_root.repository.config.DATABASE", "")
     try:
-        init_table()
+        load_roots()
     except NamingError as exc:
         message = str(exc)
         assert "主机" in message
